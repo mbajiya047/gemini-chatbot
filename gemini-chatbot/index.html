@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini AI Chatbot</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined" rel="stylesheet">
+</head>
+<body>
+    <div class="chat-container">
+        <header class="chat-header">
+            <div class="bot-avatar">
+                <span class="material-icons-outlined">auto_awesome</span>
+            </div>
+            <div class="header-info">
+                <h1>Gemini AI</h1>
+                <p>Powered by Google</p>
+            </div>
+        </header>
+
+        <main class="chat-history" id="chat-history">
+            <div class="message bot-message">
+                <div class="message-bubble">
+                    Hello! I'm your Gemini AI assistant. How can I help you today?
+                </div>
+            </div>
+        </main>
+
+        <footer class="chat-input-area">
+            <div class="input-wrapper">
+                <textarea id="user-input" placeholder="Message Gemini..." rows="1" autofocus></textarea>
+                <button id="send-btn" class="send-btn">
+                    <span class="material-icons-outlined">send</span>
+                </button>
+            </div>
+        </footer>
+    </div>
+    <script>
+const API_KEY = "AQ.Ab8RN6LXqLG3UJoNKD5fC1slmk-r8kCAR8yzvpjSiwL3o7dBWg";
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${API_KEY}`;
+
+const chatHistory = document.getElementById('chat-history');
+const userInput = document.getElementById('user-input');
+const sendBtn = document.getElementById('send-btn');
+
+// Keep track of the chat context
+let messagesHistory = [];
+
+// Auto-resize textarea
+userInput.addEventListener('input', function() {
+    this.style.height = 'auto';
+    this.style.height = (this.scrollHeight) + 'px';
+    
+    // Reset if empty
+    if(this.value === '') {
+        this.style.height = 'auto';
+    }
+});
+
+userInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+    }
+});
+
+sendBtn.addEventListener('click', sendMessage);
+
+async function callGemini(body, retries = 3) {
+    for (let i = 0; i < retries; i++) {
+        const response = await fetch(API_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            return data;
+        }
+
+        if (
+            response.status === 503 ||
+            data.error?.message?.includes("high demand")
+        ) {
+            await new Promise(resolve =>
+                setTimeout(resolve, 2000 * (i + 1))
+            );
+            continue;
+        }
+
+        throw new Error(data.error?.message || "Unknown error");
+    }
+
+    throw new Error("Gemini is busy. Please try again in a minute.");
+}
+
+async function sendMessage() {
+    const text = userInput.value.trim();
+    if (!text) return;
+
+    // Reset input
+    userInput.value = '';
+    userInput.style.height = 'auto';
+    
+    // Add user message to UI
+    appendMessage(text, 'user');
+    
+    // Add user message to history payload
+    messagesHistory.push({
+        role: "user",
+        parts: [{ text: text }]
+    });
+
+    // Show typing indicator
+    const typingId = showTypingIndicator();
+
+    try {
+        const data = await callGemini({
+            contents: messagesHistory,
+            generationConfig: {
+                maxOutputTokens: 2000
+            }
+        });
+
+        removeElement(typingId);
+        console.log(data); // Helps you debug
+
+        if (!data.candidates || data.candidates.length === 0) {
+            throw new Error("Gemini returned no response.");
+        }
+
+        const botText = data.candidates[0].content.parts[0].text;
+        
+        // Add bot message to history payload
+        messagesHistory.push({
+            role: "model",
+            parts: [{ text: botText }]
+        });
+
+        // Add bot message to UI
+        appendMessage(botText, 'bot');
+    } catch (error) {
+        console.error("Error calling Gemini API:", error);
+        removeElement(typingId);
+        
+        if (error.name === 'AbortError') {
+            appendMessage(`Sorry, the request took too long and timed out. The **gemini-3.5-flash** model might be experiencing high latency or is unavailable right now. Try refreshing the page, or using gemini-1.5-flash instead.`, 'bot');
+        } else {
+            appendMessage(`Sorry, there was an error processing your request.\n\nError: ${error.message}`, 'bot');
+        }
+        
+        // Remove the last user message from history so they can try again
+        messagesHistory.pop();
+    }
+}
+
+function appendMessage(text, sender) {
+    const messageDiv = document.createElement('div');
+    messageDiv.classList.add('message');
+    messageDiv.classList.add(sender === 'user' ? 'user-message' : 'bot-message');
+
+    const bubble = document.createElement('div');
+    bubble.classList.add('message-bubble');
+    
+    // Simple parsing for code blocks and bold text (for basic markdown display)
+    let formattedText = text
+        .replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>')
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br>');
+
+    bubble.innerHTML = formattedText;
+    
+    messageDiv.appendChild(bubble);
+    chatHistory.appendChild(messageDiv);
+    
+    // Scroll to bottom
+    chatHistory.scrollTop = chatHistory.scrollHeight;
+}
+
+function showTypingIndicator() {
+    const id = 'typing-' + Date.now();
+    const messageDiv = document.createElement('div');
+    messageDiv.id = id;
+    messageDiv.classList.add('message', 'bot-message');
+    
+    const indicator = document.createElement('div');
+    indicator.classList.add('typing-indicator');
+    
+    for (let i = 0; i < 3; i++) {
+        const dot = document.createElement('div');
+        dot.classList.add('typing-dot');
+        indicator.appendChild(dot);
+    }
+    
+    messageDiv.appendChild(indicator);
+    chatHistory.appendChild(messageDiv);
+    chatHistory.scrollTop = chatHistory.scrollHeight;
+    
+    return id;
+}
+
+function removeElement(id) {
+    const el = document.getElementById(id);
+    if (el) {
+        el.remove();
+    }
+}
+    </script>
+</body>
+</html>
